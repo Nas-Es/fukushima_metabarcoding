@@ -355,26 +355,51 @@ FUNS$assign_taxonomy <- function(sequences, reference, ranks, min_boot = 50, mul
 }
 
 
-# Rule of thumb for a "real" taxon name (used for the assignment rates only). Not counted as real: names with
-# Incertae sedis, unidentified, uncultured, metagenome or "_sp" (species unknown), and the codes given to groups without
-# a Latin name, which contain digits (e.g. UBA2421 and Palsa-1150 in GG2, KD4-96 and Subgroup_2 in SILVA).
-# The numbers that GG2 appends to some real names (e.g. Bradyrhizobium_503403) are ignored.
-FUNS$is_real_name <- function(x) {
-  !is.na(x) &
-    !grepl("incertae|unidentified|uncultured|metagenome|_sp$", x, ignore.case = TRUE) &
-    !grepl("[0-9]", sub("_[0-9]{4,}$", "", x))
+# Status of taxon names: "formal" (a Latin name), "placeholder" or "unclassified".
+# Rule of thumb for the assignment rates and the barplots, not for the taxonomy itself.
+# x: the names of one rank, e.g. rowData(tse)$family, before or after FUNS$filter_tse.
+# label: the label that FUNS$filter_tse gave to the names below the confidence cutoff.
+# Returns a factor with the levels formal, placeholder and unclassified, in that order.
+# Unclassified:
+#   - no name (NA), or the label
+#   - the SILVA labels "Incertae Sedis" and "Unknown Family" on their own (as in FUNS$filter_tse)
+#   - names with unidentified, uncultured or metagenome, and "_sp" (species unknown)
+# Placeholder: a lineage that is known but has no Latin name.
+#   - names with Incertae sedis (e.g. Helotiales_fam_Incertae_sedis)
+#   - codes for groups without a Latin name. Most contain digits (UBA2421 and Palsa-1150 in GG2, KD4-96 and
+#     Subgroup 2 in SILVA, GS23 in UNITE). Some are in capitals only (TOLSYN in GG2).
+#   - SILVA names of informal groups, with the word lineage, group, subgroup, clade, cluster, type or family
+#     (e.g. Lineage IIa, Marine Group II, hgcI clade, Family XI)
+# Formal: all other names. Numbers and notes that are not part of the name itself are removed first:
+#   - the numbers that GG2 appends to some formal names (Bradyrhizobium_503403)
+#   - a note in brackets after a formal name in SILVA (Acidobacteriaceae (Subgroup 1))
+#   - a number or strain code after a formal genus name in SILVA (Spirochaeta 2, Microcoleus SAG 1449-1a)
+# GTDB letter suffixes stay part of a formal name (Burkholderiaceae_A).
+# Checked on all names in the 16S and ITS taxonomy objects on 24 Nov 2026.
+FUNS$name_status <- function(x, label = "unclassified") {
+  core <- sub(" \\(.*\\)$", "", x)
+  core <- sub("_[0-9]{4,}$", "", core)
+  core <- sub("^([A-Z][a-z]{3,}) ([0-9]+|(SAG|PCC)[ -].*)$", "\\1", core)
+  unclassified <- is.na(x) | x %in% c(label, "Incertae Sedis", "Unknown Family") |
+    grepl("unidentified|uncultured|metagenome|_sp$", x, ignore.case = TRUE)
+  placeholder <- grepl("incertae", x, ignore.case = TRUE) |
+    grepl("(^|[ _])(lineage|group|subgroup|clade|cluster|type|family)([ _]|$)", core, ignore.case = TRUE) |
+    grepl("[0-9]", core) |
+    grepl("^[A-Z]{2,}$", core)
+  status <- ifelse(unclassified, "unclassified", ifelse(placeholder, "placeholder", "formal"))
+  factor(status, levels = c("formal", "placeholder", "unclassified"))
 }
 
 
 # Share of the ASVs and of the reads that get a name at each rank, for a series of confidence cutoffs.
 # tax: data frame from FUNS$assign_taxonomy; reads: total number of reads of each ASV (same order).
-# "named": any name; "real_name": only names that pass FUNS$is_real_name.
+# "named": any name; "real_name": only formal names (FUNS$name_status).
 FUNS$taxonomy_rates <- function(tax, reads, ranks, cutoffs = c(50, 60, 70, 80, 90)) {
   result <- NULL
   for (r in ranks) {
     for (cutoff in cutoffs) {
       named <- !is.na(tax[[r]]) & tax[[paste0(r, "_confidence")]] >= cutoff
-      real  <- named & FUNS$is_real_name(tax[[r]])
+      real  <- named & FUNS$name_status(tax[[r]]) == "formal"
       result <- rbind(result, data.frame(
         rank                = r,
         cutoff              = cutoff,
@@ -408,13 +433,13 @@ FUNS$plot_taxonomy_rates <- function(rates, main) {
 
 
 # Agreement between two taxonomies of the same ASVs (tables from FUNS$assign_taxonomy, rows in the same order), per
-# rank and confidence cutoff: among the ASVs to which both give a real name (FUNS$is_real_name) with a confidence of
+# rank and confidence cutoff: among the ASVs to which both give a formal name (FUNS$name_status) with a confidence of
 # at least the cutoff, their number (asvs_compared) and the % with the same name (NA when there is nothing to compare).
 FUNS$name_agreement <- function(a, b, ranks, cutoffs = c(50, 80)) {
   result <- NULL
   for (r in ranks) {
     for (cutoff in cutoffs) {
-      both <- FUNS$is_real_name(a[[r]]) & FUNS$is_real_name(b[[r]]) &
+      both <- FUNS$name_status(a[[r]]) == "formal" & FUNS$name_status(b[[r]]) == "formal" &
         a[[paste0(r, "_confidence")]] >= cutoff & b[[paste0(r, "_confidence")]] >= cutoff
       result <- rbind(result, data.frame(
         rank          = r,
