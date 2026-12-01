@@ -10,7 +10,10 @@
 .Rproj.user/
 .Rhistory
 archive/
-results/
+# results/: only the empty folders go to git (a .gitkeep in each folder), never their contents
+results/**
+!results/**/
+!results/**/.gitkeep
 data/reads_*/
 db/*
 !db/README.md
