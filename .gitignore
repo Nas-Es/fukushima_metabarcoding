@@ -14,9 +14,13 @@ archive/
 results/**
 !results/**/
 !results/**/.gitkeep
-data/reads_*/
+# data/reads_*/ and db/: only the empty folders go to git (a .gitkeep), never the reads or databases
+data/reads_*/**
+!data/reads_*/**/
+!data/reads_*/**/.gitkeep
 db/*
 !db/README.md
+!db/.gitkeep
 renv/library/
 renv/staging/
 renv/local/
